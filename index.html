@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Image Slideshow</title>
+<style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    html, body {
+        height: 100%;
+        background: #fff;
+        overflow: hidden;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    .stage {
+        position: fixed;
+        inset: 0;
+        background: #fff;
+    }
+
+    .slide {
+        position: absolute;
+        inset: 0;
+        background-position: center;
+        background-repeat: no-repeat;
+        background-size: contain;
+        opacity: 0;
+        transform: scale(1.08) translateX(40px);
+        filter: blur(8px);
+        transition:
+            opacity 1.2s ease,
+            transform 1.4s cubic-bezier(0.22, 0.61, 0.36, 1),
+            filter 1.2s ease;
+        will-change: opacity, transform, filter;
+    }
+
+    .slide.active {
+        opacity: 1;
+        transform: scale(1) translateX(0);
+        filter: blur(0);
+        animation: kenburns 16s ease-out forwards;
+    }
+
+    .slide.leaving {
+        opacity: 0;
+        transform: scale(0.96) translateX(-40px);
+        filter: blur(8px);
+    }
+
+    @keyframes kenburns {
+        0%   { background-position: 50% 50%; }
+        100% { background-position: 50% 35%; }
+    }
+
+    .timer {
+        position: fixed;
+        right: 24px;
+        bottom: 24px;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 12px 18px;
+        background: rgba(0, 0, 0, 0.55);
+        color: #fff;
+        border-radius: 999px;
+        backdrop-filter: blur(10px);
+        -webkit-backdrop-filter: blur(10px);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        font-size: 15px;
+        letter-spacing: 0.3px;
+        user-select: none;
+        z-index: 10;
+    }
+
+    .timer-label { opacity: 0.75; }
+
+    .timer-ring {
+        position: relative;
+        width: 38px;
+        height: 38px;
+    }
+
+    .timer-ring svg {
+        width: 100%;
+        height: 100%;
+        transform: rotate(-90deg);
+    }
+
+    .timer-ring .track {
+        fill: none;
+        stroke: rgba(255, 255, 255, 0.15);
+        stroke-width: 3;
+    }
+
+    .timer-ring .progress {
+        fill: none;
+        stroke: #fff;
+        stroke-width: 3;
+        stroke-linecap: round;
+        transition: stroke-dashoffset 1s linear;
+    }
+
+    .timer-count {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-weight: 600;
+        font-size: 13px;
+        font-variant-numeric: tabular-nums;
+    }
+
+    .counter {
+        position: fixed;
+        left: 24px;
+        bottom: 24px;
+        padding: 8px 14px;
+        background: rgba(0, 0, 0, 0.55);
+        color: #fff;
+        border-radius: 999px;
+        backdrop-filter: blur(10px);
+        -webkit-backdrop-filter: blur(10px);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        font-size: 13px;
+        letter-spacing: 0.3px;
+        font-variant-numeric: tabular-nums;
+        z-index: 10;
+    }
+
+    .empty {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: #888;
+        font-size: 18px;
+    }
+</style>
+</head>
+<body>
+<div class="stage" id="stage"></div>
+
+<div class="counter" id="counter">0 / 0</div>
+
+<div class="timer" aria-live="polite">
+    <span class="timer-label">Next in</span>
+    <div class="timer-ring">
+        <svg viewBox="0 0 36 36">
+            <circle class="track" cx="18" cy="18" r="16"></circle>
+            <circle class="progress" id="progress" cx="18" cy="18" r="16"
+                    stroke-dasharray="100.53" stroke-dashoffset="0"></circle>
+        </svg>
+        <div class="timer-count" id="count">20</div>
+    </div>
+</div>
+
+<script>
+    const INTERVAL_SECONDS = 15;
+    const IMG_DIR = 'img/';
+    const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i;
+
+    const FALLBACK_IMAGES = [
+        'ChatGPT Image May 12, 2026, 10_13_20 AM.png',
+        'ChatGPT Image May 12, 2026, 10_22_38 AM.png',
+        'ChatGPT Image May 18, 2026, 04_12_47 PM.png',
+        'ChatGPT Image May 18, 2026, 04_16_27 PM.png',
+        'ChatGPT Image May 18, 2026, 04_19_29 PM.png',
+        'ChatGPT Image May 18, 2026, 04_22_42 PM.png',
+        'ChatGPT Image May 18, 2026, 04_26_57 PM.png',
+        'ChatGPT Image May 18, 2026, 04_38_30 PM.png',
+        'ChatGPT Image May 18, 2026, 04_39_10 PM.png',
+        'ChatGPT Image May 19, 2026, 03_39_48 PM.png'
+    ];
+
+    async function loadImageList() {
+        try {
+            const res = await fetch(IMG_DIR, { headers: { 'Accept': 'text/html' } });
+            if (!res.ok) throw new Error('listing not available');
+            const html = await res.text();
+            const doc = new DOMParser().parseFromString(html, 'text/html');
+            const names = new Set();
+            doc.querySelectorAll('a[href]').forEach(a => {
+                const href = decodeURIComponent(a.getAttribute('href'));
+                if (!href || href.startsWith('?') || href.startsWith('/') || href.startsWith('..')) return;
+                const name = href.split('/').pop();
+                if (name && IMAGE_EXT.test(name)) names.add(name);
+            });
+            if (names.size === 0) throw new Error('no images parsed');
+            return [...names].sort();
+        } catch (e) {
+            return FALLBACK_IMAGES;
+        }
+    }
+
+    function init(images) {
+        const stage = document.getElementById('stage');
+        const counter = document.getElementById('counter');
+        const count = document.getElementById('count');
+        const progress = document.getElementById('progress');
+
+        if (!images.length) {
+            document.body.innerHTML = '<div class="empty">No images found in /img folder.</div>';
+            return;
+        }
+
+        const slides = images.map(name => {
+            const el = document.createElement('div');
+            el.className = 'slide';
+            el.style.backgroundImage = `url("${IMG_DIR}${encodeURI(name)}")`;
+            stage.appendChild(el);
+            return el;
+        });
+
+        const CIRCUMFERENCE = 2 * Math.PI * 16;
+        progress.setAttribute('stroke-dasharray', CIRCUMFERENCE);
+
+        let current = 0;
+        let remaining = INTERVAL_SECONDS;
+
+        function show(index) {
+            slides.forEach((s, i) => {
+                if (i === index) {
+                    s.classList.remove('leaving');
+                    s.classList.add('active');
+                } else if (s.classList.contains('active')) {
+                    s.classList.remove('active');
+                    s.classList.add('leaving');
+                } else {
+                    s.classList.remove('leaving');
+                }
+            });
+            counter.textContent = `${index + 1} / ${slides.length}`;
+        }
+
+        function updateTimer() {
+            count.textContent = remaining;
+            const offset = CIRCUMFERENCE * (1 - remaining / INTERVAL_SECONDS);
+            progress.style.strokeDashoffset = offset;
+        }
+
+        show(current);
+        updateTimer();
+
+        setInterval(() => {
+            remaining--;
+            if (remaining <= 0) {
+                current = (current + 1) % slides.length;
+                show(current);
+                remaining = INTERVAL_SECONDS;
+            }
+            updateTimer();
+        }, 1000);
+    }
+
+    loadImageList().then(init);
+</script>
+</body>
+</html>
